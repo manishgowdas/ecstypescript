@@ -1,0 +1,50 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: ap-south-1
+    REPOSITORY_URI: <YOUR_ECR_URI>
+
+phases:
+  install:
+    commands:
+      - echo Installing buildpacks...
+      - curl -sSL "https://github.com/buildpacks/pack/releases/download/v0.38.2/pack-v0.38.2-linux.tgz" | tar -xz
+      - mv pack /usr/local/bin/
+
+  pre_build:
+    commands:
+      - echo Logging in to Amazon ECR...
+
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $REPOSITORY_URI
+
+      - IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c 1-7)
+
+  build:
+    commands:
+      - echo Build started on `date`
+
+      - pack build ecs-ts-demo \
+          --builder paketobuildpacks/builder:base \
+          --path .
+
+      - docker tag ecs-ts-demo:latest $REPOSITORY_URI:$IMAGE_TAG
+
+  post_build:
+    commands:
+      - echo Pushing image...
+
+      - docker push $REPOSITORY_URI:$IMAGE_TAG
+
+      - echo Creating imagedefinitions files...
+
+      - printf '[{"name":"app-container","imageUri":"%s"}]' \
+        $REPOSITORY_URI:$IMAGE_TAG > imagedefinitions-app.json
+
+      - printf '[{"name":"worker-container","imageUri":"%s"}]' \
+        $REPOSITORY_URI:$IMAGE_TAG > imagedefinitions-worker.json
+
+artifacts:
+  files:
+    - imagedefinitions-app.json
+    - imagedefinitions-worker.json
